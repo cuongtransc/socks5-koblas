@@ -1,5 +1,6 @@
 [tools]
 rust = { version = "1.95", components = "rustfmt,clippy" }
+betterleaks = "1.10.1"
 
 [env]
 IMAGE = "cuongtransc/socks5-koblas"
@@ -44,9 +45,17 @@ run = "cargo clippy --all-targets -- -D warnings"
 description = "Unit tests (relay timeouts use real localhost sockets)"
 run = "cargo test --locked"
 
+# --config is required: betterleaks does not load .gitleaks.toml on its own.
+[tasks."lint:secrets"]
+description = "Scan the whole git history and the working tree for secrets"
+run = [
+  "betterleaks git --config .gitleaks.toml --redact --no-banner --exit-code 1 --log-opts=--all .",
+  "betterleaks dir --config .gitleaks.toml --redact --no-banner --exit-code 1 .",
+]
+
 [tasks."ci:fast"]
-description = "The working-loop gate, also the pre-commit hook: format check, clippy and tests"
-depends = ["fmt:check", "lint", "test"]
+description = "The working-loop gate, also the pre-commit hook: format check, clippy, tests and the secret scan"
+depends = ["fmt:check", "lint", "test", "lint:secrets"]
 run = "echo 'ci:fast passed'"
 
 [tasks.ci]

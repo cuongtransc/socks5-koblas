@@ -34,11 +34,13 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
 }
 
 fn is_public_v6(ip: Ipv6Addr) -> bool {
-    !(ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_unique_local()
-        || ip.is_unicast_link_local()
-        || ip.is_multicast())
+    let first = ip.segments()[0];
+    // 2000::/3 is all of the global unicast space. Outside it lie the internal ranges and the
+    // forms that carry an IPv4 address (IPv4-compatible, NAT64); 6to4 carries one from inside.
+    let global_unicast = first & 0xe000 == 0x2000;
+    let six_to_four = first == 0x2002;
+
+    global_unicast && !six_to_four
 }
 
 #[cfg(test)]
@@ -50,7 +52,7 @@ mod tests {
         for ip in [
             "0.0.0.0",
             "10.0.0.1",
-            "100.64.0.5",
+            "100.64.0.1",
             "100.127.255.255",
             "127.0.0.1",
             "169.254.169.254",
@@ -64,6 +66,9 @@ mod tests {
             "::1",
             "::ffff:127.0.0.1",
             "::ffff:172.17.0.1",
+            "::127.0.0.1",
+            "64:ff9b::10.0.0.1",
+            "2002:a00:1::1",
             "fd00::1",
             "fe80::1",
             "ff02::1",

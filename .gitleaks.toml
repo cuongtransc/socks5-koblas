@@ -1,0 +1,10 @@
+# Secret-scan config: betterleaks' default rules, minus one known false positive.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The example users in the README, from the upstream project"
+condition = "AND"
+paths = ['''^README\.md$''']
+regexTarget = "line"
+regexes = ['''[Uu]sername = "(alice|bob)", password = "''']

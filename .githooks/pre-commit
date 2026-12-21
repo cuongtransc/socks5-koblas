@@ -2,4 +2,5 @@
 # Gate every commit on `mise run ci:fast`. Installed by `mise run setup`.
 # Git exports GIT_* to hooks; tests that run `git -C <tmp>` would write to this repo.
 for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do unset "$v"; done
+mise exec -- betterleaks git --config .gitleaks.toml --staged --redact --no-banner --exit-code 1 || exit 1
 exec mise run ci:fast
