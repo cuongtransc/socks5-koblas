@@ -1,8 +1,11 @@
 use std::io::ErrorKind;
+use std::pin::pin;
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::io::{self, AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
-use tokio::time::{sleep, timeout};
+use tokio::time::{sleep_until, Instant};
 
 const BUF_SIZE: usize = 8 * 1024;
 
@@ -31,54 +34,77 @@ pub async fn relay(
     upstream: &mut TcpStream,
     timeouts: Timeouts,
 ) -> io::Result<(u64, u64)> {
-    let (mut client_read, mut client_write) = client.split();
-    let (mut upstream_read, mut upstream_write) = upstream.split();
-    let mut client_buf = vec![0u8; BUF_SIZE];
-    let mut upstream_buf = vec![0u8; BUF_SIZE];
-    let mut client_open = true;
-    let mut upstream_open = true;
-    let mut sent = 0u64;
-    let mut received = 0u64;
+    // Forward small writes at once: with Nagle's algorithm on, a request sent in two parts waits
+    // about 40 ms for the peer's delayed ACK.
+    client.set_nodelay(true)?;
+    upstream.set_nodelay(true)?;
 
-    while client_open || upstream_open {
-        let wait = if client_open && upstream_open {
-            timeouts.idle
-        } else {
-            timeouts.half_close
-        };
+    let (client_read, client_write) = client.split();
+    let (upstream_read, upstream_write) = upstream.split();
+    let last_activity = Mutex::new(Instant::now());
 
-        tokio::select! {
-            read = client_read.read(&mut client_buf), if client_open => {
-                let n = read?;
-                if n == 0 {
-                    client_open = false;
-                    timeout(wait, upstream_write.shutdown()).await.map_err(timed_out)??;
-                } else {
-                    timeout(wait, upstream_write.write_all(&client_buf[..n])).await.map_err(timed_out)??;
-                    sent += n as u64;
-                }
-            }
-            read = upstream_read.read(&mut upstream_buf), if upstream_open => {
-                let n = read?;
-                if n == 0 {
-                    upstream_open = false;
-                    timeout(wait, client_write.shutdown()).await.map_err(timed_out)??;
-                } else {
-                    timeout(wait, client_write.write_all(&upstream_buf[..n])).await.map_err(timed_out)??;
-                    received += n as u64;
-                }
-            }
-            () = sleep(wait) => {
-                return Err(io::Error::new(ErrorKind::TimedOut, "relay idle"));
+    // Two independent copies: a peer that does not read must not hold up what it sends.
+    let mut upload = pin!(copy(client_read, upstream_write, &last_activity));
+    let mut download = pin!(copy(upstream_read, client_write, &last_activity));
+
+    tokio::select! {
+        sent = &mut upload => {
+            let sent = sent?;
+            tokio::select! {
+                received = &mut download => Ok((sent, received?)),
+                () = silence(&last_activity, timeouts.half_close) => Err(idle()),
             }
         }
+        received = &mut download => {
+            let received = received?;
+            tokio::select! {
+                sent = &mut upload => Ok((sent?, received)),
+                () = silence(&last_activity, timeouts.half_close) => Err(idle()),
+            }
+        }
+        () = silence(&last_activity, timeouts.idle) => Err(idle()),
     }
-
-    Ok((sent, received))
 }
 
-fn timed_out(_: tokio::time::error::Elapsed) -> io::Error {
-    io::Error::new(ErrorKind::TimedOut, "relay write stalled")
+/// Copies `from` into `to` until EOF, passes the EOF on and returns the bytes copied.
+async fn copy(
+    mut from: ReadHalf<'_>,
+    mut to: WriteHalf<'_>,
+    last_activity: &Mutex<Instant>,
+) -> io::Result<u64> {
+    let mut buf = vec![0u8; BUF_SIZE];
+    let mut copied = 0u64;
+
+    loop {
+        let n = from.read(&mut buf).await?;
+        touch(last_activity);
+        if n == 0 {
+            to.shutdown().await?;
+            return Ok(copied);
+        }
+        to.write_all(&buf[..n]).await?;
+        touch(last_activity);
+        copied += n as u64;
+    }
+}
+
+fn touch(last_activity: &Mutex<Instant>) {
+    *last_activity.lock().expect("no holder panics") = Instant::now();
+}
+
+/// Returns once `limit` has passed since the last activity.
+async fn silence(last_activity: &Mutex<Instant>, limit: Duration) {
+    loop {
+        let deadline = *last_activity.lock().expect("no holder panics") + limit;
+        if Instant::now() >= deadline {
+            return;
+        }
+        sleep_until(deadline).await;
+    }
+}
+
+fn idle() -> io::Error {
+    io::Error::new(ErrorKind::TimedOut, "relay idle")
 }
 
 #[cfg(test)]
@@ -202,6 +228,44 @@ mod tests {
         let result = timeout(GUARD, proxy).await.expect("relay hung").unwrap();
         assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
         assert!(start.elapsed() >= TIMEOUTS.idle);
+    }
+
+    #[tokio::test]
+    async fn uploads_go_on_while_the_client_does_not_read() {
+        const UPLOAD: usize = 32 * 1024 * 1024;
+        let (mut client, mut proxy_client, mut proxy_upstream, upstream) = setup().await;
+        let _proxy =
+            tokio::spawn(
+                async move { relay(&mut proxy_client, &mut proxy_upstream, TIMEOUTS).await },
+            );
+
+        // Fills every buffer towards the client, which never reads.
+        let (mut upstream_read, mut upstream_write) = upstream.into_split();
+        tokio::spawn(async move { while upstream_write.write_all(&[0; 65536]).await.is_ok() {} });
+        tokio::spawn(async move {
+            let _ = client.write_all(&vec![0; UPLOAD]).await;
+            std::future::pending::<()>().await;
+        });
+
+        let mut upload = vec![0u8; UPLOAD];
+        timeout(GUARD, upstream_read.read_exact(&mut upload))
+            .await
+            .expect("the upload stalled")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn small_writes_are_not_held_back() {
+        let (mut client, mut proxy_client, mut proxy_upstream, mut upstream) = setup().await;
+        client.shutdown().await.unwrap();
+        upstream.shutdown().await.unwrap();
+
+        relay(&mut proxy_client, &mut proxy_upstream, TIMEOUTS)
+            .await
+            .unwrap();
+
+        assert!(proxy_client.nodelay().unwrap());
+        assert!(proxy_upstream.nodelay().unwrap());
     }
 
     #[tokio::test]

@@ -356,13 +356,17 @@ async fn auth(
     stream.read_exact(&mut buf).await?;
     let password = String::from_utf8(buf)?;
 
-    let Some(hash) = config.users.get(&username) else {
+    // An unknown user costs a check too, against someone else's hash: a quick refusal would tell
+    // which usernames exist.
+    let known = config.users.get(&username);
+    let Some(hash) = known.or_else(|| config.users.values().next()) else {
         return Err(Error::UsernameNotFound);
     };
     let hash = hash.clone();
 
-    let span = Span::current();
-    span.record("user", field::display(username));
+    if known.is_some() {
+        Span::current().record("user", field::display(username));
+    }
 
     let permit = password_checks
         .acquire_owned()
@@ -374,7 +378,11 @@ async fn auth(
         let hash = PasswordHash::new(&hash)?;
         Argon2::default().verify_password(password.as_bytes(), &hash)
     });
-    check.await.expect("the password check does not panic")?;
+    let checked = check.await.expect("the password check does not panic");
+    if known.is_none() {
+        return Err(Error::UsernameNotFound);
+    }
+    checked?;
 
     Ok(())
 }
@@ -442,6 +450,7 @@ async fn socks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     const GUARD: Duration = Duration::from_secs(10);
     const PASSWORD: &str = "open sesame";
@@ -507,6 +516,27 @@ mod tests {
         assert_eq!(login(proxy, "alice", PASSWORD).await.1, 0);
         assert_ne!(login(proxy, "alice", "wrong").await.1, 0);
         assert_ne!(login(proxy, "bob", PASSWORD).await.1, 0);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_user_takes_as_long_as_a_wrong_password() {
+        let proxy = start(&[]).await;
+
+        // The fastest of a few: noise only adds time.
+        let mut fastest = [Duration::MAX; 2];
+        for _ in 0..5 {
+            for (fastest, username) in fastest.iter_mut().zip(["alice", "bob"]) {
+                let start = Instant::now();
+                assert_ne!(login(proxy, username, "wrong").await.1, 0);
+                *fastest = start.elapsed().min(*fastest);
+            }
+        }
+
+        let [wrong_password, unknown_user] = fastest;
+        assert!(
+            unknown_user > wrong_password / 2,
+            "unknown user {unknown_user:?}, wrong password {wrong_password:?}"
+        );
     }
 
     #[tokio::test]
