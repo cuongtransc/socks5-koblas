@@ -3,10 +3,13 @@ name: koblas
 
 services:
   koblas:
-    image: ${KOBLAS_IMAGE:-cuongtransc/socks5-koblas:0.2}
+    image: ${KOBLAS_IMAGE:-cuongtransc/socks5-koblas:1.2.0}
     restart: unless-stopped
     cpu_shares: 512
     mem_limit: 100m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     environment:
       # RUST_LOG: debug
       KOBLAS_LIMIT: 256
