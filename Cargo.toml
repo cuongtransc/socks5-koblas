@@ -41,3 +41,7 @@ features = ["net", "io-util", "rt-multi-thread", "sync", "time", "macros"]
 [dependencies.tracing-subscriber]
 version = "0.3.20"
 features = ["env-filter"]
+
+# Unoptimized Argon2 takes seconds on a slow CI runner, and the login tests then hit the handshake timeout.
+[profile.dev.package."*"]
+opt-level = 3
