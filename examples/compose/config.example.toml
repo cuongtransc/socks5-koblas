@@ -18,5 +18,5 @@
 #]
 
 [users]
-## username = "<argon2id hash from: docker run --rm cuongtransc/socks5-koblas:0.2 hash PASSWORD>"
+## username = "<argon2id hash from: docker run --rm -i cuongtransc/socks5-koblas:1.2.0 hash>"
 #alice = "$argon2id$v=19$m=19456,t=2,p=1$..."

@@ -3,7 +3,8 @@ rust = { version = "1.95", components = "rustfmt,clippy" }
 
 [env]
 IMAGE = "cuongtransc/socks5-koblas"
-IMAGE_TAG = "0.2"
+# The version in Cargo.toml.
+IMAGE_TAG = "1.2.0"
 # The proxies run on amd64 VPS; override for a local arm64 image.
 IMAGE_PLATFORM = "linux/amd64"
 
@@ -24,7 +25,7 @@ else
 fi
 echo
 echo 'Setup complete. Next:'
-echo '  mise run ci      the gate, also runs on pre-commit'
+echo '  mise run ci:fast   the gate, also runs on pre-commit'
 """
 
 [tasks.fmt]
@@ -41,11 +42,16 @@ run = "cargo clippy --all-targets -- -D warnings"
 
 [tasks.test]
 description = "Unit tests (relay timeouts use real localhost sockets)"
-run = "cargo test"
+run = "cargo test --locked"
+
+[tasks."ci:fast"]
+description = "The working-loop gate, also the pre-commit hook: format check, clippy and tests"
+depends = ["fmt:check", "lint", "test"]
+run = "echo 'ci:fast passed'"
 
 [tasks.ci]
-description = "The gate: format check, clippy and tests"
-depends = ["fmt:check", "lint", "test"]
+description = "The pull request gate: ci:fast (the workflow then builds the image)"
+depends = ["ci:fast"]
 run = "echo 'ci passed'"
 
 [tasks.build]

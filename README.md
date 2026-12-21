@@ -13,87 +13,32 @@ A lightweight [SOCKS5](https://datatracker.ietf.org/doc/html/rfc1928) proxy serv
 
 ```bash
 cd examples/compose
-docker run --rm cuongtransc/socks5-koblas:0.2 hash "correct-horse-battery-staple"
+docker run --rm -i cuongtransc/socks5-koblas:1.2.0 hash   # type the password, then Enter
 cp config.example.toml config.toml   # paste the hash under [users]
 docker compose up -d
 ```
 
 Full steps: [examples/compose/README.md](examples/compose/README.md).
 
+A fork of [ynuwenhof/koblas](https://github.com/ynuwenhof/koblas) 1.1.4. It adds relay and handshake
+timeouts, a bound on concurrent password checks, and refuses internal destinations by default.
+
 ## Installation
 
 ### Cargo
 
-Make sure the current stable release of [Rust](https://rust-lang.org/tools/install) is installed.
-
-#### Registry
-
 ```bash
-cargo install koblas
+git clone https://github.com/cuongtransc/socks5-koblas.git
+cd socks5-koblas
+cargo install --locked --path .
+koblas hash                                    # type the password, then Enter
+koblas -a 0.0.0.0 -c /path/to/config.toml      # listens on 0.0.0.0:1080
 ```
 
-#### Manual
-
-```bash
-git clone https://github.com/ynuwenhof/koblas.git
-cd koblas
-cargo install --path .
-```
-
-Hash passwords by running the following command:
-
-```bash
-koblas hash "correct-horse-battery-staple"
-```
-
-this will return an [Argon2id](https://en.wikipedia.org/wiki/Argon2) password hash.
-
-After installing, you can run the server with:
-
-```bash
-koblas -a 0.0.0.0 --auth -c /path/to/config.toml
-```
-
-this will bind the server to `0.0.0.0:1080`.
+`koblas hash` prints an [Argon2id](https://en.wikipedia.org/wiki/Argon2) hash. `koblas hash PASSWORD` works too, but
+leaves the password in the shell history and the process list.
 
 ### Docker
-
-Make sure the [Docker Engine](https://docs.docker.com/engine/install) is installed.
-
-Pull the latest image from the [Docker Hub](https://hub.docker.com) registry with:
-
-```bash
-docker pull ynuwenhof/koblas:latest
-```
-
-Run the following commands to build the image yourself instead:
-
-```bash
-git clone https://github.com/ynuwenhof/koblas.git
-cd koblas
-docker build -t ynuwenhof/koblas:latest .
-```
-
-Hash passwords by running the following command:
-
-```bash
-docker run -it --rm ynuwenhof/koblas:latest hash "correct-horse-battery-staple"
-```
-
-this will return an [Argon2id](https://en.wikipedia.org/wiki/Argon2) password hash.
-
-After pulling or building the image, you can run the server with:
-
-```bash
-docker run -d -p 1080:1080 \
-  -v /path/to/config.toml:/etc/koblas/config.toml \
-  -e RUST_LOG=debug \
-  -e KOBLAS_NO_AUTHENTICATION=false \
-  -e KOBLAS_ANONYMIZATION=false \
-  --name koblas ynuwenhof/koblas:latest
-```
-
-this will bind the server to `0.0.0.0:1080`.
 
 Deploy the server with Docker Compose: see [examples/compose](examples/compose/README.md).
 
@@ -111,8 +56,13 @@ Missing keys will fall back to their default value.
 | `KOBLAS_NO_AUTHENTICATION` | Don't require clients to authenticate using a username/password combination | `false`     |
 | `KOBLAS_ANONYMIZATION`     | Exclude sensitive information from the logs                                 | `false`     |
 | `KOBLAS_CONFIG_PATH`       | File path to the config file                                                | `None`      |
+| `KOBLAS_HANDSHAKE_TIMEOUT` | Seconds a client may take from connecting to its first relayed byte         | `15`        |
+| `KOBLAS_ALLOW_PRIVATE`     | Let clients reach private, loopback and other non-public addresses          | `false`     |
 | `KOBLAS_IDLE_TIMEOUT`      | Seconds a relay may stay silent in both directions before it is closed     | `300`       |
 | `KOBLAS_HALF_CLOSE_TIMEOUT`| Seconds a relay may stay silent after one side has closed                   | `30`        |
+
+> :warning: Before 1.2.0 a logged-in client could reach the proxy host's own networks (Docker bridges, a VPN, cloud
+> metadata). It is now refused (reply 0x02): set `KOBLAS_ALLOW_PRIVATE=true` if you rely on it.
 
 > :warning: The default configuration requires everyone to connect with a pre-existing username/password combination.
 
@@ -157,8 +107,8 @@ Tasks run through [mise](https://mise.jdx.dev):
 
 ```sh
 mise run setup     # once after cloning: pre-commit gate
-mise run ci        # rustfmt check, clippy, tests
-mise run build     # docker image $IMAGE:$IMAGE_TAG (linux/amd64)
+mise run ci:fast   # rustfmt check, clippy, tests
+mise run build     # docker image $IMAGE:$IMAGE_TAG (linux/amd64); the tag is the version in Cargo.toml
 mise run release   # build, then push it
 ```
 

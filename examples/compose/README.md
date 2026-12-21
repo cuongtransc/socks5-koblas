@@ -1,6 +1,6 @@
 # Koblas with Docker Compose
 
-1. Pull or build the image (`mise run build` from the repo root builds `cuongtransc/socks5-koblas:0.2`):
+1. Pull or build the image (`mise run build` from the repo root builds `cuongtransc/socks5-koblas:1.2.0`):
 
    ```bash
    docker compose pull
@@ -9,7 +9,7 @@
 2. Hash a password and create the config:
 
    ```bash
-   docker run --rm cuongtransc/socks5-koblas:0.2 hash "correct-horse-battery-staple"
+   docker run --rm -i cuongtransc/socks5-koblas:1.2.0 hash   # type the password, then Enter
    cp config.example.toml config.toml
    ```
 
@@ -34,7 +34,7 @@ Koblas reads `config.toml` only at start: run `docker compose restart koblas` af
 
 | Variable           | Default                          | Purpose                     |
 |--------------------|----------------------------------|-----------------------------|
-| `KOBLAS_IMAGE`     | `cuongtransc/socks5-koblas:0.2`  | Image to run                |
+| `KOBLAS_IMAGE`     | `cuongtransc/socks5-koblas:1.2.0`  | Image to run                |
 | `KOBLAS_HOST_PORT` | `1080`                           | Host port mapped to the proxy |
 
 Set them in a `.env` file next to `compose.yaml`. `config.toml` and `.env` are gitignored.
